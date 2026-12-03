@@ -15,6 +15,16 @@ the original author.
 - **Licence:** MIT, the same as the original. See [`LICENSE`](LICENSE).
 - **Optional mods:** JEI (the Loot Fabricator's recipes), Jade (the IO port's mode) and GuideME (the W guide).
 
+## Screenshots
+
+![Gold-accented Loot Fabricator beside two cyan Simulation Chambers, with Jade showing the Fabricator's energy](page/workshop.png)
+
+Development preview. A Loot Fabricator and two Simulation Chambers in a Sunrise workshop.
+
+![Cyan outline along the glass walls and obsidian floor of a formed Data Center](page/data-center-outline.png)
+
+Development preview. The cyan outline marks the formed Data Center shell.
+
 ## Install
 
 1. Open the Sunrise launcher and select your instance.

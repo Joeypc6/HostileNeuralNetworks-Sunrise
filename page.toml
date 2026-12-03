@@ -26,9 +26,9 @@ issues = "https://github.com/Joeypc6/HostileNeuralNetworks-Sunrise/issues"
 categories = ["technology", "mobs"]
 
 [[screenshots]]
-path = "page/1-simulation.png"
-caption = "The Simulation Chamber running a Self Aware zombie model."
+path = "page/workshop.png"
+caption = "Development preview. A Loot Fabricator and two Simulation Chambers in a Sunrise workshop."
 
 [[screenshots]]
-path = "page/2-fabricator.png"
-caption = "The Loot Fabricator with a zombie prediction's drops to choose from."
+path = "page/data-center-outline.png"
+caption = "Development preview. The cyan outline marks the formed Data Center shell."
