@@ -14,9 +14,23 @@ pub(crate) fn blit(draw: &mut dyn DrawContext, texture: &str, o: [f32; 2], x: f3
 }
 
 /// A vanilla 16x16 texture (`textures/item/redstone.png`, a redstone torch) by its atlas name.
+///
+/// Drawn as the Java buttons do (`blit(texture, x, y, 0, 0, 16, 16, 16, 16)`): the texture file itself. An item or
+/// block texture is a model atlas sprite, which `DrawContext::sprite` never answers with (the GUI atlas leaves the
+/// model atlases' sprites out), so the buttons were empty boxes; a GUI sprite id still falls back to `sprite`.
 pub(crate) fn icon(draw: &mut dyn DrawContext, texture: &str, at: [f32; 2], tint: Option<u32>) {
-    let name = texture.trim_start_matches("minecraft:").trim_start_matches("textures/").trim_end_matches(".png");
-    draw.sprite(name, [0.0, 0.0, 16.0, 16.0], [at[0], at[1], 16.0, 16.0], tint);
+    let (ns, path) = texture.split_once(':').unwrap_or(("minecraft", texture));
+    let path = path.trim_start_matches("textures/").trim_end_matches(".png");
+    let name = if ns == "minecraft" { path.to_owned() } else { format!("{ns}:{path}") };
+    let name = name.as_str();
+    let dst = [at[0], at[1], 16.0, 16.0];
+    let file = Identifier::parse(&format!("{ns}:textures/{path}.png"));
+    let drawn = file.is_ok_and(|id| {
+        draw.draw_gui(&mut |canvas| canvas.texture(&id, dst, GuiBlitRegion::new([0.0, 0.0], [16, 16], [16, 16]), tint.unwrap_or(u32::MAX))).is_ok()
+    });
+    if !drawn {
+        draw.sprite(name, [0.0, 0.0, 16.0, 16.0], dst, tint);
+    }
 }
 
 pub(crate) const BLUE: u32 = 0xFF62_D8FF; // -10299137, the screens' cyan

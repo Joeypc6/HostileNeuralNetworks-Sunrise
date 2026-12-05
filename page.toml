@@ -11,14 +11,14 @@ What it does:
 - The Loot Fabricator turns a prediction into the drops you choose; the Fabrication Directive copies a choice from one fabricator to another.
 - The Data Center, a multiblock with input and output ports, runs many models at once.
 - Hoppers and pipes work with the machines, and the machines take energy from any mod that supplies it through Sunrise's energy capability.
-- Optional: JEI shows the Loot Fabricator's recipes, Jade shows the IO port's mode, and the `guideme` library adds the W guide (English and Spanish).
+- Optional: Sunrise's built-in JEI shows Simulation Chamber and Loot Fabricator recipes, Jade shows the IO port's mode, and the `guideme` library adds the W guide (English and Spanish).
 - Works in multiplayer, LAN guests included.
 
 Differences from the original:
 
-- Screens and model icons show the mob's spawn egg instead of a drawn mob, and the Data Center does not draw its floating mobs.
+- Model screens and icons use a picture item when Sunrise cannot draw the mob. The Data Center draws its shell outline. Floating mobs inside the shell are pending Sunrise support.
 - The data models are built into the mod, so a datapack cannot add or change them.
-- No `/hostilenetworks` commands, no Curios slot, and the Deep Learner's HUD position is set in the config file.
+- `/hostilenetworks give_model` gives a model at the chosen tier, and `/hnn_client set_hud_pos` moves the Deep Learner HUD. `generate_model` and the Curios slot are unavailable.
 """
 authors = ["Sunrise port: Joeypc6", "Shadows_of_Fire"]
 homepage = "https://github.com/Joeypc6/HostileNeuralNetworks-Sunrise"

@@ -69,23 +69,28 @@ pub(crate) fn tick(host: &mut dyn ServerHost, pos: Pos, e: &mut Fields) {
     let mut fail = get_i(nbt, "failState", F_NONE);
     let redstone = get_i(nbt, "redstoneState", 0);
     'run: {
-        let Some(stack) = e.items[0].clone() else {
+        let Some(stack) = e.items[0].as_ref() else {
             fail = F_MODEL;
             runtime = 0;
             break 'run;
         };
-        let sig = signature(&stack);
+        let sig = signature(stack);
         if get_s(&e.nbt, "hz_model").as_deref() != Some(sig.as_str()) {
             runtime = 0;
         }
-        let Some(inst) = Instance::of(host, &stack) else {
+        let Some(inst) = Instance::of(host, stack) else {
             fail = F_MODEL;
             runtime = 0;
             e.nbt.insert(java("hz_model"), Tag::String(sig.as_str().into()));
             break 'run;
         };
-        e.nbt.insert(java("model"), Tag::String(inst.model.id().into()));
-        e.nbt.insert(java("hz_model"), Tag::String(sig.as_str().into()));
+        // Written only when they change: a running chamber ticks without allocating new tags.
+        if get_s(&e.nbt, "model").as_deref() != Some(inst.model.id()) {
+            e.nbt.insert(java("model"), Tag::String(inst.model.id().into()));
+        }
+        if get_s(&e.nbt, "hz_model").as_deref() != Some(sig.as_str()) {
+            e.nbt.insert(java("hz_model"), Tag::String(sig.as_str().into()));
+        }
         if !TIERS[inst.tier].can_sim {
             fail = F_FAULTY;
             runtime = 0;
@@ -128,6 +133,7 @@ pub(crate) fn tick(host: &mut dyn ServerHost, pos: Pos, e: &mut Fields) {
                 fail = F_NONE;
                 runtime -= 1;
                 if runtime == 0 {
+                    let mut src = stack.clone();
                     if mode == 0 {
                         if let Some(base) = stack_of(host, inst.model.def.base_drop.0, inst.model.def.base_drop.1) {
                             let _ = insert_into(host, &mut e.items[2], base);
@@ -138,7 +144,6 @@ pub(crate) fn tick(host: &mut dyn ServerHost, pos: Pos, e: &mut Fields) {
                             let _ = insert_into(host, &mut e.items[3], pred);
                         }
                     }
-                    let mut src = stack.clone();
                     if mode == 1 && can_upgrade(host, &inst) {
                         models::set_data(&mut src, inst.data + 1);
                     }

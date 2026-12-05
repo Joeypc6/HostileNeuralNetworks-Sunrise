@@ -135,6 +135,16 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "3bd1574e617a9a6c1f8f8181bd7e841e1f20e4277607ef28945765188d6284d4"
 
 [[package]]
+name = "jei"
+version = "26.3.0"
+dependencies = [
+ "log",
+ "serde",
+ "serde_json",
+ "sunrise-mod-api",
+]
+
+[[package]]
 name = "libc"
 version = "0.2.191"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -170,8 +180,9 @@ checksum = "cf8baf1c55e62ffcace7a9f06f4bd9cd3f0c4beb022d3b367256b91b87513d98"
 
 [[package]]
 name = "mod-hostilenetworks"
-version = "7.0.2"
+version = "7.0.3-alpha.1"
 dependencies = [
+ "jei",
  "sunrise-mod-api",
 ]
 

@@ -1,9 +1,10 @@
 [package]
 name = "mod-hostilenetworks"
-version = "7.0.2"
+version = "7.0.3-alpha.1"
 edition = "2024"
 
 [dependencies]
-# The pinned SDK's API crate (`cargo sunrise-mod` fetches it into .sunrise/sdk/). Until Sunrise
-# publishes one, .sunrise/sdk/api is a link to a local sunrise-org/sunrise checkout.
+# The pinned API comes from the SDK fetched by cargo sunrise-mod.
 sunrise-mod-api = { path = ".sunrise/sdk/api/crates/sunrise-mod-api" }
+
+jei = { path = ".sunrise/sdk/api/builtin/jei", optional = true }

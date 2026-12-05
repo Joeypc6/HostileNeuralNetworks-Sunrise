@@ -220,14 +220,18 @@ pub(crate) fn creative_tab(host: &dyn Host, event: &mut BuildCreativeModeTabCont
     extra.extend(table.models.values().filter_map(|m| models::prediction(host, m, 1)));
     // Right after the Deep Learner, in order (each after the one before), in the tab and in search; at the end
     // when the tab has no learner.
-    let entries = event.edit.entries(host, CreativeTabList::Parent).unwrap_or_default();
-    let mut anchor = entries.into_iter().find(|s| is(host, s, learner::LEARNER));
+    let mut anchor: Option<ItemStack> = None;
+    let _ = event.output.entries(CreativeTabList::Parent, &mut |v| {
+        if anchor.is_none() && v.item().id(host) == Some(learner::LEARNER) {
+            anchor = v.project();
+        }
+    });
     for stack in extra {
         let placement = match &anchor {
             Some(a) => CreativeTabPlacement::After(a.clone()),
             None => CreativeTabPlacement::Last,
         };
-        if event.edit.insert(host, placement, stack.clone(), CreativeTabVisibility::Both).is_ok() {
+        if event.output.insert(placement, stack.clone(), CreativeTabVisibility::Both).is_ok() {
             anchor = Some(stack);
         }
     }
@@ -297,15 +301,14 @@ pub(crate) fn slot_rules(host: &dyn Host, event: &mut MenuSlotRulesEvent<'_>) {
 
 // ---- Chunk tickets (DataCenterTileEntity.validateLoadedTickets)
 
-pub(crate) fn validate_tickets(host: &mut dyn ServerHost, event: &mut ValidateTicketsEvent<'_>) {
-    if Some(event.controller) != center::TICKETS.get().copied() {
-        return;
-    }
-    let Some(level) = host.level(event.dimension) else { return };
-    for (owner, _set) in event.validation.block_tickets() {
+/// The Data Center controller's validation callback (`register_ticket_controller`): a ticket whose block is no longer
+/// a Data Center goes.
+pub(crate) fn validate_tickets(host: &mut dyn ServerHost, level: LevelRef, validation: &mut dyn TicketValidation) {
+    let owners: Vec<[i32; 3]> = validation.block_tickets().keys().copied().collect();
+    for owner in owners {
         let is_center = level.block(&*host, owner).is_some_and(|b| b.id(&*host) == Some(center::BLOCK));
         if !is_center {
-            event.validation.remove_block_tickets(owner);
+            validation.remove_block_tickets(owner);
         }
     }
 }
@@ -378,15 +381,27 @@ pub(crate) fn decorate(host: &dyn ClientHost, event: &mut ItemDecorationsEvent<'
     // DataModelGhostRenderer, GUI: the mob at 0.4 of its display scale (an icon is 16 GUI pixels a block), its feet
     // 0.32 of the icon below the middle, turned 30 degrees. A big mob may reach past the slot, as in Java.
     let (x, y) = (event.x, event.y);
-    let px = 16.0 * 0.4 * m.def.scale;
-    if crate::mobs::draw_entity(event.draw, m, [x + 8.0, y + 8.0 + 0.32 * 16.0], px, -30.0, [x - 24.0, y - 48.0, x + 40.0, y + 20.0]) {
-        return;
+    // The mob itself (sunrise#6156 `GuiCanvas::entity`; the dragon too since #6114); the picture item stays for a mob
+    // the game can't draw.
+    if !m.def.is_block {
+        let px = 16.0 * 0.4 * m.def.scale.max(0.05);
+        let feet = [x + 8.0 + m.def.offset[0] * px, y + 8.0 + 16.0 * 0.32 - m.def.offset[1] * px];
+        let h = crate::mobs::height_of(m.def.source);
+        let rect = [x - 8.0, y - 16.0, x + 24.0, y + 24.0];
+        let centre = (rect[1] + rect[3]) / 2.0;
+        let view = GuiEntityView::new(rect, px, (feet[1] - centre) / px - h / 2.0, GuiEntityLook::Turned { yaw: 30.0, pitch: 0.0 });
+        if event.draw.entity(&GuiEntity::kind(m.def.source), view).is_ok() {
+            return;
+        }
     }
     let Some(key) = crate::mobs::picture_item(host, m) else { return };
-    event.draw.item(key, [x + 3.0, y + 1.0], 10.0);
+    let Some(picture) = ItemStack::new(key, 1) else { return };
+    use mod_api::client::hud_layout::PoseOp;
+    let ops = [PoseOp::Translate(x + 3.0, y + 1.0), PoseOp::Scale(10.0 / 16.0, 10.0 / 16.0)];
+    let _ = event.draw.scope(&ops, None, &mut |c| c.item(&picture, [0.0, 0.0], 0));
 }
 
-pub(crate) fn name_stack(host: &mut dyn ServerHost, stack: &ItemStack, slot: i32) {
+pub(crate) fn name_stack(host: &mut dyn ServerHost, stack: &ItemStack, place: &ItemPlace) {
     if models::component(stack, "minecraft:item_name").is_some() {
         return;
     }
@@ -398,10 +413,8 @@ pub(crate) fn name_stack(host: &mut dyn ServerHost, stack: &ItemStack, slot: i32
         return;
     };
     let Some(m) = models::stored(&*host, stack) else { return };
-    let Some(player) = host.players().acting_player() else { return };
     let mut named = stack.clone();
     models::set_component(&mut named, "minecraft:item_name", models::item_name_tag(item_id, m));
-    let place = ItemPlace::PlayerSlot { player: player.uuid(), slot };
     let old = stack.clone();
     let _ = host.transaction(|host, tx| {
         if place.extract(host, tx, &ItemResource::of(&old), old.count()).unwrap_or(0) != old.count() {

@@ -89,7 +89,10 @@ pub(crate) fn write_selections(nbt: &mut Compound, sels: &Selections) {
 }
 
 pub(crate) fn selection(nbt: &Compound, model: &str) -> Selection {
-    read_selections(nbt).remove(model).unwrap_or_default()
+    get_c(nbt, "saved_selections")
+        .and_then(|entries| entries.get(&java(model)))
+        .map(Selection::from_tag)
+        .unwrap_or_default()
 }
 
 /// The tile's selection operations (cycleMode, setFixedDrop, appendToQueue, clearQueue, removeFromQueue), on a
@@ -168,8 +171,7 @@ pub(crate) fn tick(host: &mut dyn ServerHost, pos: Pos, e: &mut Fields) {
             runtime = 0;
             break 'run;
         };
-        let mut sels = read_selections(&e.nbt);
-        let sel = sels.get(m.id()).cloned().unwrap_or_default();
+        let sel = selection(&e.nbt, m.id());
         let chosen = selected_drop(&sel, m);
         if get_i(&e.nbt, "selection", -1) != chosen {
             set_i(&mut e.nbt, "selection", chosen);
@@ -195,9 +197,10 @@ pub(crate) fn tick(host: &mut dyn ServerHost, pos: Pos, e: &mut Fields) {
                 }
                 shrink_one(&mut e.items[0]);
                 if sel.queue {
+                    let mut sels = read_selections(&e.nbt);
                     sels.insert(m.id().to_owned(), sel.advanced());
                     write_selections(&mut e.nbt, &sels);
-                    host.block_entity_sync(pos);
+                    sync_at(host, pos);
                 }
             }
         } else {
@@ -214,6 +217,25 @@ pub(crate) fn tick(host: &mut dyn ServerHost, pos: Pos, e: &mut Fields) {
     e.data[0] = runtime;
     e.data[1] = redstone;
     put_wide(&mut e.data, 2, energy);
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn reads_saved_fixed_choices_and_queues_for_the_requested_model() {
+        let mut saved = Compound::new();
+        saved.insert(java("hostilenetworks:zombie"), Tag::Int(2));
+        let queue = Selection { queue: true, entries: vec![4, 7], cursor: 1 };
+        saved.insert(java("hostilenetworks:skeleton"), queue.to_tag());
+        let mut nbt = Compound::new();
+        nbt.insert(java("saved_selections"), Tag::Compound(saved));
+
+        assert_eq!(selection(&nbt, "hostilenetworks:zombie"), Selection::fixed(2));
+        assert_eq!(selection(&nbt, "hostilenetworks:skeleton"), queue);
+        assert_eq!(selection(&nbt, "hostilenetworks:creeper"), Selection::default());
+    }
 }
 
 /// Into the slots, each as far as it takes (insertInternal in order); what didn't fit.
@@ -497,8 +519,20 @@ pub(crate) fn picker_tooltip(host: &dyn ClientHost, m: &Model, sel: &Selection, 
     (lines, false)
 }
 
+// JEI's container handlers receive a screen snapshot without access to the host.
+static PICKER_AREA: Mutex<Option<[f32; 4]>> = Mutex::new(None);
+
+pub(crate) fn picker_area() -> Option<[f32; 4]> {
+    *PICKER_AREA.lock().unwrap_or_else(|error| error.into_inner())
+}
+
+pub(crate) fn clear_picker_area() {
+    *PICKER_AREA.lock().unwrap_or_else(|error| error.into_inner()) = None;
+}
+
 pub(crate) fn draw(host: &dyn ClientHost, draw: &mut dyn DrawContext, data: &[i32], o: [f32; 2], mouse: [f32; 2]) {
     if data.len() < DATA_SLOTS {
+        clear_picker_area();
         return;
     }
     let cfg = config::get(host);
@@ -513,8 +547,11 @@ pub(crate) fn draw(host: &dyn ClientHost, draw: &mut dyn DrawContext, data: &[i3
     icon(draw, REDSTONE_TEXTURES[data[1].clamp(0, 2) as usize], [o[0] - 21.0, o[1] + 1.0], None);
     if let Some(m) = menu_slot(host, 0).and_then(|s| models::stored(host, &s)) {
         let sel = viewed_selection(host, m);
+        *PICKER_AREA.lock().unwrap_or_else(|error| error.into_inner()) =
+            Some(if sel.queue { [180.0, 0.0, 70.0, 84.0] } else { [180.0, 0.0, 18.0, 18.0] });
         draw_picker(host, draw, o, m, &sel, mouse);
     } else {
+        clear_picker_area();
         *PAGE.lock().unwrap_or_else(|e| e.into_inner()) = 0;
     }
 }

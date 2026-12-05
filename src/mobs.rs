@@ -80,6 +80,12 @@ const HEIGHTS: &[(&str, f32)] = &[
     ("minecraft:zombie", 1.95), ("minecraft:zombified_piglin", 1.95),
 ];
 
+/// The standing height in blocks (for callers outside this file).
+#[allow(dead_code)]
+pub(crate) fn height_of(kind: &str) -> f32 {
+    height(kind)
+}
+
 fn height(kind: &str) -> f32 {
     HEIGHTS.iter().find(|(k, _)| *k == kind).map_or(1.8, |(_, h)| *h)
 }

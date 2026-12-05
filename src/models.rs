@@ -80,7 +80,7 @@ impl Model {
     }
     pub fn input_matches(&self, host: &dyn Host, stack: &ItemStack) -> bool {
         match self.def.input.strip_prefix('#') {
-            Some(tag) => Identifier::parse(tag).ok().and_then(|t| host.tags().key(&t)).and_then(|k| host.tags().is_in_tag(stack.item(), k)).unwrap_or(false),
+            Some(tag) => Identifier::parse(tag).ok().and_then(|t| host.tags().key(&t)).and_then(|k| host.tags().is_in_tag(stack.item(), k.typed::<ItemKey>())).unwrap_or(false),
             None => is(host, stack, self.def.input),
         }
     }
@@ -144,7 +144,7 @@ pub(crate) fn refresh_filters(host: &dyn Host) {
     for m in table(host).models.values() {
         let set: std::collections::HashSet<ItemKey> = match m.def.input.strip_prefix('#') {
             Some(tag) => match Identifier::parse(tag).ok().and_then(|t| host.tags().key(&t)) {
-                Some(k) => keys.iter().copied().filter(|i| host.tags().is_in_tag(*i, k) == Some(true)).collect(),
+                Some(k) => keys.iter().copied().filter(|i| host.tags().is_in_tag(*i, k.typed::<ItemKey>()) == Some(true)).collect(),
                 None => Default::default(),
             },
             None => item(host, m.def.input).into_iter().collect(),

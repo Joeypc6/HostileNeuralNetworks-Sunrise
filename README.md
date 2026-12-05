@@ -13,7 +13,7 @@ the original author.
 
 - **Mod id:** `hostilenetworks`
 - **Licence:** MIT, the same as the original. See [`LICENSE`](LICENSE).
-- **Optional mods:** JEI (the Loot Fabricator's recipes), Jade (the IO port's mode) and GuideME (the W guide).
+- **Optional integrations:** Sunrise's built-in JEI (Simulation Chamber and Loot Fabricator recipes), Jade (the IO port's mode) and GuideME (the W guide).
 
 ## Screenshots
 
@@ -33,6 +33,11 @@ Development preview. The cyan outline marks the formed Data Center shell.
 3. The mod is native code, which is not sandboxed: the launcher asks you to trust it before building it.
 
 Each release fits the Sunrise builds it was made for; the launcher only offers it for those.
+
+## Status
+
+See [`PARITY.md`](PARITY.md) for every feature compared with the Java mod, with the known issues, and
+[`CHANGELOG.md`](CHANGELOG.md) for what changed in each version.
 
 ## Reporting problems
 

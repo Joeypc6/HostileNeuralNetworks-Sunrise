@@ -5,7 +5,7 @@
 use mod_api::*;
 use std::sync::Mutex;
 
-#[derive(Clone, Debug, PartialEq)]
+#[derive(Clone, Copy, Debug, PartialEq)]
 pub(crate) struct Config {
     pub sim_power_cap: i32,
     pub fab_power_cap: i32,
@@ -20,7 +20,7 @@ pub(crate) struct Config {
     pub enable_block_models: bool,
     pub data_center_sim_cost: f32,
     /// Client only: the Deep Learner HUD's anchor and offset (Placebo's Offset).
-    pub hud_anchor: String,
+    pub hud_anchor: &'static str,
     pub hud_x: i32,
     pub hud_y: i32,
 }
@@ -118,12 +118,12 @@ pub(crate) fn forget_synced() {
 }
 
 fn read(host: &dyn Host) -> String {
-    let files = host.config_files();
-    let Ok(path) = ConfigPath::new(FILE) else { return DEFAULT.to_owned() };
-    match files.read(&path) {
+    // The game's `config/` folder; mods read and write their files there themselves (NeoForge's FMLPaths.CONFIGDIR).
+    let path = host.config_dir().join(FILE);
+    match std::fs::read(&path) {
         Ok(bytes) => String::from_utf8_lossy(&bytes).into_owned(),
         Err(_) => {
-            let _ = files.write(&path, DEFAULT.as_bytes());
+            let _ = path.parent().map_or(Ok(()), std::fs::create_dir_all).and_then(|()| std::fs::write(&path, DEFAULT));
             DEFAULT.to_owned()
         }
     }
@@ -145,7 +145,8 @@ pub(crate) fn parse(text: &str) -> Config {
     let action = read("Action Upgrades Model").or_else(|| read("Killing Upgrades Model")).and_then(|v| v.parse().ok()).unwrap_or(true);
     let hud = read("Deep Learner HUD").unwrap_or_else(|| "top_left,0,0".to_owned());
     let mut hud_parts = hud.split(',');
-    let anchor = hud_parts.next().unwrap_or("top_left").trim().to_owned();
+    let anchor_name = hud_parts.next().unwrap_or("top_left").trim().to_ascii_lowercase();
+    let anchor = ANCHORS.iter().copied().find(|a| *a == anchor_name).unwrap_or("top_left");
     let hx = hud_parts.next().and_then(|v| v.trim().parse().ok()).unwrap_or(0);
     let hy = hud_parts.next().and_then(|v| v.trim().parse().ok()).unwrap_or(0);
     Config {
@@ -223,4 +224,42 @@ pub(crate) fn at_startup(cx: &RegistrationContext) -> Config {
         .map(|base| base.join("config").join(FILE));
     let text = path.and_then(|p| std::fs::read(p).ok()).map(|b| String::from_utf8_lossy(&b).into_owned());
     parse(text.as_deref().unwrap_or(DEFAULT))
+}
+
+/// Placebo's Offset.AnchorPoint names, as the HUD reads them (`learner::draw_hud`).
+pub(crate) const ANCHORS: [&str; 9] = ["top_left", "top_center", "top_right", "center_left", "center", "center_right", "bottom_left", "bottom_center", "bottom_right"];
+
+/// HostileClient.updateHudPos: the Deep Learner HUD's new anchor and offset, written to the file
+/// (Offset.save into the `client` category) and used at once. An unknown anchor reads as top_left.
+pub(crate) fn set_hud(host: &dyn Host, anchor: &str, x: i32, y: i32) {
+    let anchor = anchor.to_ascii_lowercase();
+    let anchor = if ANCHORS.contains(&anchor.as_str()) { anchor } else { "top_left".to_owned() };
+    let value = format!("{anchor},{x},{y}");
+    let text = read(host);
+    let mut found = false;
+    let mut lines: Vec<String> = text
+        .lines()
+        .map(|line| {
+            let key = line.split_once('=').map(|(k, _)| k.split_once(':').map_or(k, |(_, n)| n).trim().trim_matches('"'));
+            if !found && key == Some("Deep Learner HUD") {
+                found = true;
+                let indent: String = line.chars().take_while(|c| c.is_whitespace()).collect();
+                format!("{indent}S:\"Deep Learner HUD\"={value}")
+            } else {
+                line.to_owned()
+            }
+        })
+        .collect();
+    if !found {
+        lines.push(String::new());
+        lines.push("client {".to_owned());
+        lines.push("    # Client-only options, not synced".to_owned());
+        lines.push(format!("    S:\"Deep Learner HUD\"={value}"));
+        lines.push("}".to_owned());
+    }
+    let mut out = lines.join("\n");
+    out.push('\n');
+    let _ = std::fs::write(host.config_dir().join(FILE), out);
+    reload(host);
+    crate::learner::forget_hud();
 }

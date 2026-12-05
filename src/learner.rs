@@ -294,12 +294,12 @@ fn in_slot(inv: &[Option<ItemStack>], slot: usize) -> Option<&ItemStack> {
 /// The learner in the local player's hand: its slot (as the server numbers it) and stack.
 pub(crate) fn local_learner(host: &dyn ClientHost) -> Option<(i32, ItemStack)> {
     let p = host.local_player()?;
-    let inv = inventory_by_slot(host, p)?;
     let selected = p.selected_slot(host).unwrap_or(0);
-    if let Some(s) = in_slot(&inv, selected).filter(|s| is(host, s, LEARNER)) {
-        return Some((selected as i32, s.clone()));
+    let read = |n: usize| p.with_inventory(host, |view| view.get(n as u32).and_then(|s| s.project())).flatten();
+    if let Some(s) = read(selected).filter(|s| is(host, s, LEARNER)) {
+        return Some((selected as i32, s));
     }
-    in_slot(&inv, 40).filter(|s| is(host, s, LEARNER)).map(|s| (-106, s.clone()))
+    read(40).filter(|s| is(host, s, LEARNER)).map(|s| (-106, s))
 }
 
 /// DeepLearnerItem.use: the screen opens (on the using client).
@@ -484,7 +484,7 @@ pub(crate) fn draw(host: &dyn ClientHost, draw: &mut dyn DrawContext, mouse: [f3
     };
     for (i, p) in SLOTS.iter().enumerate() {
         if inv[i].is_none() {
-            draw.sprite("hostilenetworks:item/empty_learner_slot", [0.0, 0.0, 16.0, 16.0], [o[0] + p[0], o[1] + p[1], 16.0, 16.0], None);
+            crate::gui::icon(draw, "hostilenetworks:item/empty_learner_slot", [o[0] + p[0], o[1] + p[1]], None);
         }
         slot(draw, *p, inv[i].as_ref(), false);
     }
@@ -562,11 +562,6 @@ fn hud_models(host: &dyn ClientHost, learner: &ItemStack) -> Vec<(ItemStack, Ins
     models_of(host, learner).into_iter().flatten().filter_map(|s| Instance::of(host, &s).map(|i| (s, i))).collect()
 }
 
-/// A model's bar and text, as the HUD and the tooltip draw them, at `at` (x, y of the row).
-fn model_row(host: &dyn ClientHost, draw: &mut dyn DrawContext, stack: &ItemStack, inst: &Instance, at: [f32; 2], text_dx: f32, bar: [f32; 2], kills: [f32; 2]) {
-    draw_row(draw, &Row::of(host, stack, inst), at, text_dx, bar, kills);
-}
-
 /// One model row's look, read on the client ahead of drawing (the tooltip component draws without a host).
 #[derive(Clone)]
 pub(crate) struct Row {
@@ -612,39 +607,59 @@ fn draw_row(draw: &mut dyn DrawContext, row: &Row, at: [f32; 2], text_dx: f32, b
     }
 }
 
+struct HudCache {
+    stack: ItemStack,
+    rows: Vec<Row>,
+    anchor: (f32, f32),
+    offset: [f32; 2],
+}
+
+static HUD_CACHE: std::sync::Mutex<Option<HudCache>> = std::sync::Mutex::new(None);
+
+/// Drops the HUD's cached rows (the HUD's config changed).
+pub(crate) fn forget_hud() {
+    *HUD_CACHE.lock().unwrap_or_else(|e| e.into_inner()) = None;
+}
+
 pub(crate) fn hud(host: &dyn ClientHost, draw: &mut dyn DrawContext) {
     if host.mod_screen().is_some() {
         return;
     }
-    let Some(p) = host.local_player() else { return };
-    let inv = inventory_by_slot(host, p).unwrap_or_default();
-    let selected = p.selected_slot(host).unwrap_or(0);
-    let stack = in_slot(&inv, selected).filter(|s| is(host, s, LEARNER)).or_else(|| in_slot(&inv, 40).filter(|s| is(host, s, LEARNER)));
-    let Some(stack) = stack else { return };
-    let rows = hud_models(host, stack);
+    // Per frame: only the main hand and the offhand are read (the whole inventory cost ~0.25 ms a frame).
+    let Some((_, stack)) = local_learner(host) else { return };
+    // The rows (models, tier names, translations) and the HUD's place are rebuilt only when the held learner changes.
+    let mut cache = HUD_CACHE.lock().unwrap_or_else(|e| e.into_inner());
+    let fresh = cache.as_ref().is_some_and(|c| c.stack.item() == stack.item() && c.stack.same_components(&stack));
+    if !fresh {
+        let rows: Vec<Row> = hud_models(host, &stack).iter().map(|(s, i)| Row::of(host, s, i)).collect();
+        let cfg = config::get(host);
+        // Placebo's Offset: an anchor of the window and of the element, then the offset.
+        let anchor = match cfg.hud_anchor {
+            "top_center" => (0.5, 0.0),
+            "top_right" => (1.0, 0.0),
+            "center_left" => (0.0, 0.5),
+            "center" => (0.5, 0.5),
+            "center_right" => (1.0, 0.5),
+            "bottom_left" => (0.0, 1.0),
+            "bottom_center" => (0.5, 1.0),
+            "bottom_right" => (1.0, 1.0),
+            _ => (0.0, 0.0),
+        };
+        *cache = Some(HudCache { stack: stack.clone(), rows, anchor, offset: [cfg.hud_x as f32, cfg.hud_y as f32] });
+    }
+    let Some(c) = cache.as_ref() else { return };
+    let rows = &c.rows;
     if rows.is_empty() {
         return;
     }
-    let cfg = config::get(host);
     let [sw, sh] = draw.size();
     let (ew, eh) = (119.0, 10.0 + 28.0 * rows.len() as f32);
-    // Placebo's Offset: an anchor of the window and of the element, then the offset.
-    let (fx, fy) = match cfg.hud_anchor.as_str() {
-        "top_center" => (0.5, 0.0),
-        "top_right" => (1.0, 0.0),
-        "center_left" => (0.0, 0.5),
-        "center" => (0.5, 0.5),
-        "center_right" => (1.0, 0.5),
-        "bottom_left" => (0.0, 1.0),
-        "bottom_center" => (0.5, 1.0),
-        "bottom_right" => (1.0, 1.0),
-        _ => (0.0, 0.0),
-    };
-    let base = [(sw - ew) * fx + cfg.hud_x as f32, (sh - eh) * fy + cfg.hud_y as f32];
+    let (fx, fy) = c.anchor;
+    let base = [(sw - ew) * fx + c.offset[0], (sh - eh) * fy + c.offset[1]];
     draw.gui_nine_slice("hostilenetworks:dl_hud_bg", [base[0] + 3.0, base[1] + 3.0, 113.0, 5.0 + 28.0 * rows.len() as f32], 0xFFFF_FFFF);
-    for (i, (s, inst)) in rows.iter().enumerate() {
+    for (i, row) in rows.iter().enumerate() {
         let at = [base[0] + 6.0, base[1] + 6.0 + 28.0 * i as f32];
-        model_row(host, draw, s, inst, at, 2.0, [18.0, 11.0], [21.0, 13.0]);
+        draw_row(draw, row, at, 2.0, [18.0, 11.0], [21.0, 13.0]);
     }
 }
 

@@ -25,14 +25,62 @@ impl CommandArgumentType for ModelTierArgument {
         Ok(input.to_owned())
     }
 
-    fn suggest(&self, _sender: Option<&CommandSender>, prefix: &str) -> Vec<CommandSuggestion> {
-        TIERS.iter().map(|t| t.name).filter(|n| n.starts_with(prefix)).map(CommandSuggestion::new).collect()
+    fn suggest(&self, request: &SuggestionRequest) -> Vec<Suggestion> {
+        let prefix = request.prefix.as_str();
+        TIERS.iter().map(|t| t.name).filter(|n| n.starts_with(prefix)).map(|n| Suggestion::new((0, prefix.len()), n)).collect()
+    }
+}
+
+/// The HUD anchor (`StringArgumentType.string()` with Offset.AnchorPoint.SUGGEST_ANCHOR_POINT): any word parses, an
+/// unknown one is read as top_left (`config::set_hud`).
+pub(crate) struct AnchorArgument;
+
+impl CommandArgumentType for AnchorArgument {
+    fn kind(&self) -> CommandArgumentKind {
+        CommandArgumentKind::Quotable
+    }
+
+    fn parse(&self, input: &str) -> Result<String, CommandArgumentError> {
+        Ok(input.to_owned())
+    }
+
+    fn suggest(&self, request: &SuggestionRequest) -> Vec<Suggestion> {
+        let prefix = request.prefix.as_str();
+        crate::config::ANCHORS.iter().filter(|n| n.starts_with(prefix)).map(|n| Suggestion::new((0, prefix.len()), *n)).collect()
     }
 }
 
 /// Called from `register`.
 pub(crate) fn register_arguments(r: &mut dyn Registrar) {
     r.register_command_argument("model_tier", ModelTierArgument);
+    r.register_command_argument("anchor_point", AnchorArgument);
+}
+
+/// HostileClient.commands: `/hnn_client set_hud_pos <anchor> [<x> <y>]` (-1000 to 1000) moves the Deep Learner HUD.
+/// No reply, as upstream.
+pub(crate) fn register_client(event: &mut RegisterClientCommandsEvent<'_>) {
+    fn anchor(c: &CommandInvocation) -> String {
+        match c.argument("anchor") {
+            Some(CommandArgumentValue::Custom { value, .. }) | Some(CommandArgumentValue::String(value)) => value.clone(),
+            _ => String::new(),
+        }
+    }
+    fn int(c: &CommandInvocation, name: &str) -> i32 {
+        match c.argument(name) {
+            Some(CommandArgumentValue::Integer(n)) => *n,
+            _ => 0,
+        }
+    }
+    event.commands.push(Command::new("hnn_client set_hud_pos <anchor:hostilenetworks:anchor_point>").executes_client(|host, c| {
+        crate::config::set_hud(&*host, &anchor(c), 0, 0);
+        Some(0)
+    }));
+    event.commands.push(
+        Command::new("hnn_client set_hud_pos <anchor:hostilenetworks:anchor_point> <x:integer(-1000,1000)> <y:integer(-1000,1000)>").executes_client(|host, c| {
+            crate::config::set_hud(&*host, &anchor(c), int(c, "x"), int(c, "y"));
+            Some(0)
+        }),
+    );
 }
 
 /// The usages, for `register_commands`. GiveModelCommand requires `Commands.LEVEL_GAMEMASTERS` (2).
@@ -81,21 +129,28 @@ fn give_model(host: &mut dyn ServerHost, _source: &CommandSource, c: &CommandInv
     let (stack, display) = {
         let h: &dyn Host = &*host;
         let Some(model) = models::model(h, &model_id) else {
-            let _ = host.commands().feedback(red(Text::literal(format!("Invalid model: {model_id}"))));
+            let _ = host.commands().feedback(red(Text::literal(format!("Invalid model: {model_id}"))), false);
             return Ok(0);
         };
         // ModelTierRegistry.getValue(HostileNetworks.loc(tier.toLowerCase(Locale.ROOT))): null, then
         // getRequiredData(null) throws, for a tier that isn't there.
         let lower = tier.to_lowercase();
         let Some(t) = TIERS.iter().position(|d| d.name == lower) else {
-            let _ = host.commands().feedback(red(Text::literal(format!("Invalid model tier: {tier}"))));
+            let _ = host.commands().feedback(red(Text::literal(format!("Invalid model tier: {tier}"))), false);
             return Ok(-1);
         };
         let Some(mut stack) = models::data_model(h, model) else { return Err(none()) };
         models::set_data(&mut stack, model.required(t).wrapping_add(data));
         // ItemStack.getDisplayName: the hover name in brackets.
         let name = h.hover_name(&stack).unwrap_or_else(|_| Text::literal(model_id.clone()));
-        (stack, Text::literal("[").append(name).append(Text::literal("]")))
+        // The hover shows the data model with its components (sunrise#6113: mod components no longer kick a client).
+        let mut display = Text::literal("[").append(name).append(Text::literal("]"));
+        display.style.hover = Some(TextHover::Item {
+            id: "hostilenetworks:data_model".to_owned(),
+            count: 1,
+            components: stack.components().map(|c| Tag::Compound(c.as_nbt().clone())),
+        });
+        (stack, display)
     };
     // Inventory.add, else a drop only that player may pick up at once; a data model stacks to 1, so each target
     // gets one stack (`player_give_stack` is `/give`'s own path, pickup sound included).
@@ -109,6 +164,6 @@ fn give_model(host: &mut dyn ServerHost, _source: &CommandSource, c: &CommandInv
     } else {
         Text::literal(targets.len().to_string())
     };
-    let _ = host.commands().feedback(Text::translate("commands.give.success.single", vec![Text::literal("1"), display, to]));
+    let _ = host.commands().feedback(Text::translate("commands.give.success.single", vec![Text::literal("1"), display, to]), true);
     Ok(targets.len() as i32)
 }

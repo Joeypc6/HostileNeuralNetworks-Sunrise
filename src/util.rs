@@ -7,6 +7,21 @@ use std::sync::OnceLock;
 pub(crate) const NS: &str = "hostilenetworks";
 pub(crate) type Pos = [i32; 3];
 
+/// Whether block `b` is in block tag `tag` (`mymod:name`).
+pub(crate) fn block_tagged(host: &dyn Host, b: BlockKey, tag: &str) -> bool {
+    let Ok(id) = Identifier::parse(tag) else { return false };
+    host.tags().key(&id).and_then(|k| host.tags().block_in_tag(b, k.typed::<BlockKey>())).unwrap_or(false)
+}
+
+/// `sendBlockUpdated` for the block entity at `pos` in the host's level: its update tag reaches the clients at the
+/// level's next block broadcast.
+pub(crate) fn sync_at(host: &mut dyn ServerHost, pos: Pos) {
+    let Some(level) = host.level(host.dimension()) else { return };
+    if let Some(be) = host.block_entity(level, pos) {
+        let _ = be.sync(host);
+    }
+}
+
 /// The compound's key type: the SDK's own, kept under this path for the port's modules.
 pub(crate) use mod_api::JavaString;
 /// A machine's fields: its saved compound, item slots and menu data.
@@ -332,7 +347,7 @@ pub(crate) fn legacy_text(s: &str) -> Text {
     let mut out: Option<Text> = None;
     let mut style = mod_api::text::TextStyle::default();
     let mut current = String::new();
-    let mut push = |out: &mut Option<Text>, text: &str, style: &mod_api::text::TextStyle| {
+    let push = |out: &mut Option<Text>, text: &str, style: &mod_api::text::TextStyle| {
         if text.is_empty() {
             return;
         }

@@ -71,9 +71,9 @@ pub(crate) fn problem_at(host: &dyn Host, level: LevelRef, p: Pos, cell: Cell) -
     let block = level.block(host, p);
     match cell {
         Cell::Controller => None,
-        Cell::Floor => (!block.is_some_and(|b| host.block_in_tag(b, "hostilenetworks:data_center_floor").unwrap_or(false))).then_some("obsidian_missing"),
+        Cell::Floor => (!block.is_some_and(|b| block_tagged(host, b, "hostilenetworks:data_center_floor"))).then_some("obsidian_missing"),
         Cell::Ceiling | Cell::Wall => {
-            (!block.is_some_and(|b| host.block_in_tag(b, "hostilenetworks:data_center_wall").unwrap_or(false))).then_some("glass_missing")
+            (!block.is_some_and(|b| block_tagged(host, b, "hostilenetworks:data_center_wall"))).then_some("glass_missing")
         }
         Cell::Interior => {
             let air = block.and_then(|b| b.id(host)).is_none_or(|id| matches!(id, "minecraft:air" | "minecraft:cave_air" | "minecraft:void_air"));
@@ -286,7 +286,7 @@ pub(crate) fn tick(host: &mut dyn ServerHost, pos: Pos, e: &mut Fields) {
     let energy = get_i(&e.nbt, "energy", 0);
     put_wide(&mut e.data, 52, energy);
     if sync {
-        host.block_entity_sync(pos);
+        sync_at(host, pos);
     }
 }
 
@@ -302,7 +302,7 @@ fn tick_slot(
     success: &mut [i32],
     fails: &mut [i32],
 ) -> bool {
-    let Some(stack) = e.items[i].clone() else {
+    let Some(stack) = e.items[i].as_ref() else {
         if runtimes[i] == 0 && fails[i] == F_MODEL {
             return false;
         }
@@ -310,7 +310,7 @@ fn tick_slot(
         fails[i] = F_MODEL;
         return true;
     };
-    let Some(inst) = Instance::of(host, &stack) else {
+    let Some(inst) = Instance::of(host, stack) else {
         runtimes[i] = 0;
         fails[i] = F_MODEL;
         return false;
@@ -370,6 +370,7 @@ fn tick_slot(
         fails[i] = F_NONE;
         runtimes[i] -= 1;
         if runtimes[i] == 0 {
+            let mut src = stack.clone();
             // emitOutputs.
             let sel = sels.get(m.id()).cloned().unwrap_or_default();
             if !sel.is_empty() {
@@ -402,7 +403,6 @@ fn tick_slot(
                     fails[i] = F_BUFFERING;
                 }
             }
-            let mut src = stack.clone();
             let iters = models::iters_of(&src);
             models::set_iters(&mut src, iters + 1);
             e.items[i] = Some(src);
@@ -526,14 +526,14 @@ pub(crate) fn port_owner_in(level: &dyn LevelHost, port: BlockEntityRef) -> Opti
 /// DataCenterIOPortBlock.useWithoutItem: the mode cycles, with a message.
 pub(crate) fn cycle_port(host: &mut dyn ServerHost, click: &BlockClick<'_>) -> Option<InteractionResult> {
     let level = host.level(host.dimension())?;
-    let now = level.block_property(&*host, click.pos, "mode").unwrap_or_else(|| "energy".to_owned());
-    let next = match now.as_str() {
+    let now = level.block_property(&*host, click.pos, "mode").unwrap_or("energy");
+    let next = match now {
         "energy" => "models",
         "models" => "inputs",
         "inputs" => "outputs",
         _ => "energy",
     };
-    host.set_block_property_with(click.pos, "mode", next, 3);
+    let _ = level.set_block_property(host, click.pos, "mode", next, BlockUpdateFlags::NEIGHBORS | BlockUpdateFlags::CLIENTS);
     if let Some(p) = host.player(click.player) {
         let line = Text::translate("hostilenetworks.io_port.mode_set", vec![Text::translate(format!("hostilenetworks.io_port.mode.{next}"), Vec::new())]);
         let _ = p.action_bar(host, line);
@@ -830,4 +830,58 @@ pub(crate) fn config_click(host: &dyn ClientHost, slot: usize, mouse: [f32; 2]) 
     let base = slot as i32;
     let ids = Ids { cycle: 4000 + base, clear_fixed: 4100 + base, clear_queue: 4200 + base, drop: 5000 + base * 100, remove: 8000 + base * 100 };
     (fab::picker_clicks(m, &sel, at, &ids), false)
+}
+
+// ---- DataCenterRenderer: the formed shell's outline
+
+/// DataCenterRenderer.OUTLINE_COLOR: ARGB.opaque(0x62D8FF).
+const OUTLINE_COLOR: u32 = 0xFF62_D8FF;
+
+/// The shell's box in blocks, from its lowest corner to past its highest (`shellMin` to `shellMax` + 1), when the
+/// client was told it is formed (the update tag's `shellValid` and `shellMin*`).
+pub(crate) fn shell_box(nbt: &Compound) -> Option<[i32; 6]> {
+    if get_i(nbt, "shellValid", 0) == 0 || nbt.get(&java("shellMinX")).is_none() {
+        return None;
+    }
+    let min = [get_i(nbt, "shellMinX", 0), get_i(nbt, "shellMinY", 0), get_i(nbt, "shellMinZ", 0)];
+    Some([min[0], min[1], min[2], min[0] + 7, min[1] + 7, min[2] + 7])
+}
+
+/// The outlines to draw: per Data Center drawn lately, its shell box and the frame it was drawn in.
+static OUTLINES: Mutex<Vec<(Pos, [i32; 6], u64)>> = Mutex::new(Vec::new());
+static FRAME: Mutex<u64> = Mutex::new(0);
+
+/// DataCenterRenderer.extractRenderState: a formed shell's controller in view asks for its outline this frame.
+pub(crate) fn submit(pos: Pos, nbt: &Compound) {
+    let frame = *FRAME.lock().unwrap_or_else(|e| e.into_inner());
+    let mut list = OUTLINES.lock().unwrap_or_else(|e| e.into_inner());
+    list.retain(|(p, ..)| *p != pos);
+    if let Some(b) = shell_box(nbt) {
+        list.push((pos, b, frame));
+    }
+}
+
+/// DataCenterRenderer.submit's outline (ShapeRenderer.renderShape in the `lines` render type, width 1, depth
+/// tested) for every controller drawn this frame or the one before, a hair outside the shell's faces.
+pub(crate) fn draw_outlines(draw: &mut dyn WorldDrawContext) {
+    let frame = {
+        let mut f = FRAME.lock().unwrap_or_else(|e| e.into_inner());
+        *f += 1;
+        *f
+    };
+    let mut list = OUTLINES.lock().unwrap_or_else(|e| e.into_inner());
+    list.retain(|(.., seen)| *seen + 2 >= frame);
+    let mut lines = Vec::new();
+    for (_, b, _) in list.iter() {
+        let e = 0.002;
+        let (x, y, z) = (f64::from(b[0]) - e, f64::from(b[1]) - e, f64::from(b[2]) - e);
+        let (x1, y1, z1) = (f64::from(b[3]) + e, f64::from(b[4]) + e, f64::from(b[5]) + e);
+        let c = [[x, y, z], [x1, y, z], [x1, y, z1], [x, y, z1], [x, y1, z], [x1, y1, z], [x1, y1, z1], [x, y1, z1]];
+        for (i, j) in [(0, 1), (1, 2), (2, 3), (3, 0), (4, 5), (5, 6), (6, 7), (7, 4), (0, 4), (1, 5), (2, 6), (3, 7)] {
+            lines.push(WorldLine::new(c[i], c[j], OUTLINE_COLOR, 1.0, WorldDepth::Tested));
+        }
+    }
+    if !lines.is_empty() {
+        let _ = draw.lines(&lines);
+    }
 }
